@@ -28,13 +28,7 @@ git clone https://github.com/shimming-toolbox/spine_7t_fmri_1mm_vs_3mm.git "${PA
 
 #### External dependencies
 
-- **Spinal Cord Toolbox** — this pipeline relies on the `-qc-contrast` option added by [spinalcordtoolbox/spinalcordtoolbox#5244](https://github.com/spinalcordtoolbox/spinalcordtoolbox/pull/5244). That PR merged into `master` on 2026-09-29, but hasn't shipped in a release yet — the latest is [v7.3](https://github.com/spinalcordtoolbox/spinalcordtoolbox/releases/tag/7.3) (published 2026-05-09, before the merge). Until the next release, install SCT from source on `master` instead of following the standard [installation guide](https://spinalcordtoolbox.com/en/latest/user_section/installation.html):
-  ```bash
-  git clone https://github.com/spinalcordtoolbox/spinalcordtoolbox.git
-  cd spinalcordtoolbox
-  ./install_sct
-  ```
-  (tracked in [#104](https://github.com/shimming-toolbox/spine_7t_fmri_1mm_vs_3mm/issues/104) — once a release includes this fix, this note goes away and a released SCT version is enough)
+- **Spinal Cord Toolbox** — this pipeline relies on features introduced in SCT 7.4. Follow the standard [installation guide](https://spinalcordtoolbox.com/en/latest/user_section/installation.html):
 - [FSL](https://fsl.fmrib.ox.ac.uk/fsl/fslwiki/FslInstallation)
 - [Conda](https://docs.conda.io/projects/conda/en/latest/user-guide/install/index.html)
 
@@ -46,41 +40,6 @@ conda activate spine_7T_env_py10
 conda install -c conda-forge datalad
 pip install -r "${PATH_CODE}/config/requirements.txt"
 ```
-
-#### Setup the moco-dl model (motion correction)
-
-Motion correction uses the new moco-dl model ([ivadomed/moco-dl#25](https://github.com/ivadomed/moco-dl/issues/25)), which is not in SCT yet. It runs through `code/moco_dl_v2.py` in its own Python environment, separate from the conda environment above (it needs other versions of numpy and torch):
-
-<details>
-<summary>⚠️ If you are on macOS with an M-series chip but use an intel version of Conda, the following commands will give an error. You can use "uv" to create an ARM environment instead.</summary>
-
-```bash
-git clone -b td/25-inference https://github.com/ivadomed/moco-dl.git
-git clone -b 2td/4dimages https://github.com/ivadomed/sc-crop.git
-cd moco-dl
-uv venv --python 3.11 .venv 
-source .venv/bin/activate
-uv pip install pip
-uv pip install -r requirement.txt -e ../sc-crop
-deactivate
-```
-
-</details>
-
-```bash
-git clone -b td/25-inference https://github.com/ivadomed/moco-dl.git
-git clone -b 2td/4dimages https://github.com/ivadomed/sc-crop.git
-cd moco-dl
-conda create -y -p ./.venv python=3.11  # environment inside moco-dl/; do not activate it, the pipeline calls its python directly
-./.venv/bin/pip install -r requirement.txt -e ../sc-crop
-curl -LO https://github.com/ivadomed/moco-dl/releases/download/r20261002/checkpoints.zip && unzip checkpoints.zip
-
-# Before running the pipeline:
-export MOCO_DL_DIR="$(pwd)"
-export MOCO_DL_PYTHON="$(pwd)/.venv/bin/python"
-```
-
-Once the model is integrated into SCT, this goes away and moco runs through `sct_fmri_moco` again.
 
 `datalad` (installed above via conda-forge, which also pulls in the `git-annex` binary it needs) is used below to fetch the dataset from OpenNeuro.
 
@@ -158,12 +117,12 @@ flowchart LR
 ### Run the full pipeline
 
 ```bash
-bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --preprocess --firstlevel --secondlevel --figures
+bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --preprocess --denoising --firstlevel --secondlevel --figures
 ```
 
 To process a subset of subjects, add `--ids` (valid IDs are those listed in `config/participants.tsv`; sub-099 is excluded from the analysis — see [#95](https://github.com/shimming-toolbox/spine_7t_fmri_1mm_vs_3mm/issues/95) — and passing it will error out):
 ```bash
-bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --ids 100 101 102 --preprocess --firstlevel --secondlevel --figures
+bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --ids 100 101 102 --preprocess --denoising --firstlevel --secondlevel --figures
 ```
 
 Use `--redo` to force rerunning all steps even if outputs already exist. By default, existing outputs are reused.
@@ -178,7 +137,7 @@ Use `--redo` to force rerunning all steps even if outputs already exist. By defa
 Runs `preprocessing_workflow.py`. For each subject and acquisition:
 
 1. Temporal mean of the functional image
-2. Motion correction (moco-dl model, `code/moco_dl_v2.py`, which locates the cord itself)
+2. Motion correction (moco-dl model, which locates the cord itself)
 3. Spinal cord segmentation (with optional manual correction)
 4. Registration of the mean functional image to the PAM50 template
 5. Compute tSNR maps from the motion-corrected **rest** data
@@ -193,7 +152,7 @@ Runs `preprocessing_workflow.py`. For each subject and acquisition:
 
 **Functional — REST acquisitions** (`shimBase+3mm`, `shimSlice+3mm`, `shimBase+1mm+sms2`, `shimSlice+1mm+sms2`)
 1. Compute temporal mean (reference for additional runs)
-2. Motion-correct time series (moco-dl model, `code/moco_dl_v2.py`). The model finds the cord with `sc_crop`; its box around the cord is saved as `*_cropbox.nii.gz` and used to crop the QC reports
+2. Motion-correct time series (moco-dl model).
 3. ~~SMS acquisitions only (`+sms2`): correct even/odd slice AP jitter (`destripe_slices_img`, using `moco_params_y`).~~ Disabled (`DESTRIPE_SMS = False` in `preprocessing_workflow.py`): that jitter turned out to be introduced by the previous moco-dl model (`sct_fmri_moco -dl`), not present in the raw data, and the new model does not introduce it. When enabled, the destriped 4D volume is swapped into the canonical `*_moco.nii.gz` path and the original moco output is kept as `*_moco_not-destriped.nii.gz`.
 4. Segment cord on moco mean (`sct_deepseg`)
 5. Register PAM50 → REST moco mean (`sct_register_multimodal` via `coreg_img2PAM50`, initwarp = T2w PAM50 warp)

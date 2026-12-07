@@ -168,12 +168,6 @@ class Preprocess_Sc:
         else:
             self.structure = "" # no structure subfolder if only one structure is specified
 
-
-    @staticmethod
-    def cropbox_file(moco_file):
-        """Box around the cord found by the moco-dl model (sc_crop), saved next to the moco output."""
-        return moco_file.replace("_moco.nii.gz", "_cropbox.nii.gz")
-
     def moco(self,ID=None,i_img=None,mask_img=None,ref_img=None,o_folder=None,params=None,ses_name='',task_name='',run_name="",redo=False,verbose=True,use_dl=False):
 
         """
@@ -212,11 +206,7 @@ class Preprocess_Sc:
         verbose : bool
             Whether to display information and generate quality control plots (default: True).
         use_dl : bool
-            Whether to use the deep learning model for moco. This runs the new moco-dl model
-            (ivadomed/moco-dl#25) through code/moco_dl_v2.py, in its own Python environment given by
-            the MOCO_DL_PYTHON and MOCO_DL_DIR environment variables (see README). The model locates
-            the cord itself (sc_crop): its box around the cord is saved as `*_cropbox.nii.gz` next to the
-            moco output (see `cropbox_file()`), and is used to crop the QC reports.
+            Whether to use the deep learning model for moco.
 
         Outputs:
         --------
@@ -269,29 +259,24 @@ class Preprocess_Sc:
         if not os.path.exists(moco_file) or redo:
             print(f">>>>> Running motion correction for sub-{ID}...")
             if use_dl:
-                # New moco-dl model, run until it is integrated into SCT (ivadomed/moco-dl#25)
-                moco_dl_python = os.path.expandvars(os.environ.get("MOCO_DL_PYTHON", ""))
-                moco_dl_dir = os.path.expandvars(os.environ.get("MOCO_DL_DIR", ""))
-                if not os.path.isfile(moco_dl_python) or not os.path.isfile(os.path.join(moco_dl_dir, "infer.py")):
-                    raise EnvironmentError(
-                        "MOCO_DL_PYTHON must point to the python of the moco-dl environment, and MOCO_DL_DIR to the "
-                        f"moco-dl clone containing infer.py (see README). Got MOCO_DL_PYTHON='{moco_dl_python}', "
-                        f"MOCO_DL_DIR='{moco_dl_dir}'.")
-                cropbox = self.cropbox_file(moco_file)
-                subprocess.run([moco_dl_python, os.path.join(self.code_dir, "code", "moco_dl_v2.py"),
-                                "-i", i_img, "-o", moco_file, "-ofolder", os.path.dirname(moco_file),
-                                "-ocropbox", cropbox], check=True)
-                utils.tmean_img(ID=ID, i_img=moco_file, o_img=moco_mean_file, redo=True, verbose=False)
-                # Same QC entry as sct_fmri_moco would generate (moco output first, raw data second).
-                # The QC is centred on the cord using the manual segmentation of this image (in
-                # derivatives/manual for almost every acquisition). The sc_crop box is only a fallback:
-                # the QC would then be centred on the box rather than on the cord.
                 qc_seg = os.path.join(self.manual_dir, f"sub-{ID}", ses_name, "func",
                                       os.path.basename(i_img).split(".")[0] + "_moco_mean_label-SC_seg.nii.gz")
-                if not os.path.exists(qc_seg):
-                    print(f"No manual segmentation {qc_seg}: moco QC cropped around the sc_crop box instead.")
-                    qc_seg = cropbox
-                os.system(f"sct_qc -i {moco_file} -d {i_img} -s {qc_seg} -p sct_fmri_moco -qc {self.qc_dir} -qc-subject sub-{ID} -qc-contrast {task_name or 'anat'} -v 0")
+                cmd = ["sct_fmri_moco", "-dl", "-i", i_img, "-ofolder", os.path.dirname(moco_file)]
+                if os.path.exists(qc_seg):
+                    cmd.extend(["-qc", self.qc_dir,
+                                "-qc-seg", qc_seg,
+                                "-qc-subject", f"sub-{ID}",
+                                "-qc-contrast", f"{task_name or 'anat'}"])
+                else:
+                    pass
+                    print("No QC for MOCO because no manual segmentation of the cord was found for this subject.")
+                    # The moco-dl model locates the cord itself (sc_crop); QC report still needs a mask though.
+                    # We could create a QC report from the segmentation later, but we did manual segmentations so no need for now.
+                subprocess.run(cmd, check=True)
+                os.rename(os.path.join(os.path.dirname(moco_file), os.path.basename(i_img).split(".")[0] + "_mocoDL_mean.nii.gz"),
+                          moco_mean_file)
+                os.rename(os.path.join(os.path.dirname(moco_file), os.path.basename(i_img).split(".")[0] + "_mocoDL.nii.gz"),
+                          moco_file)
             else:
                 cmd = f"sct_fmri_moco -i {i_img} -m {mask_img} -param {params} -ofolder {os.path.join(o_folder, self.structure)} -x spline -g 1 -r 1 -qc {self.qc_dir} -qc-subject sub-{ID} -qc-contrast {task_name or 'anat'} -qc-seg {mask_img} -v 0"
                 if ref_img is not None:
@@ -410,8 +395,6 @@ class Preprocess_Sc:
             raise Warning("Please provide the input filename.")
         if img_type == "anat" and tissue == "wm" and i_gm_img is None:
             raise Warning("GM segmentation must be done first; provide i_gm_img='mysegfile.nii.gz'.")
-        if img_type == "func" and tissue==None and mask_qc is None:
-            raise Warning("Provide a mask around the cord for QC computation: mask_qc='mymask.nii.gz'")
 
         if img_type == "func":
             seg_label = "func CSF segmentation" if tissue == "csf" else "func spinal cord segmentation"
@@ -462,7 +445,9 @@ class Preprocess_Sc:
 
             if img_type=="func":
                 if tissue is None:
-                    cmd=f"sct_deepseg sc_epi -i {i_img} -o {o_img} -qc {self.qc_dir } -qc-subject sub-{ID} -qc-contrast {task_name or 'anat'} -qc-seg {mask_qc} -v 0" #segmentation
+                    cmd=f"sct_deepseg sc_epi -i {i_img} -o {o_img} -qc {self.qc_dir } -qc-subject sub-{ID} -qc-contrast {task_name or 'anat'} -v 0" #segmentation
+                    if mask_qc is not None:
+                        cmd += f"-qc-seg {mask_qc}"
                 elif tissue=="csf":
                     cmd_propseg=f"sct_propseg -i {i_img} -c {contrast_anat} -CSF -o {o_img}" #segmentation
                     os.system(cmd_propseg) # run propseg

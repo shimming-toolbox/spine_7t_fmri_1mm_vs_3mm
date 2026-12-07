@@ -55,6 +55,9 @@ auto_vert_labels = args.auto_vert_labels.lower() == "true"
 redo = args.redo.lower() == "true"
 path_data = os.path.abspath(args.path_data)
 
+print("Data path: ", path_data)
+print("Code path: ", path_code)
+
 config["raw_dir"] = path_data
 config["code_dir"] = path_code
 
@@ -96,7 +99,7 @@ manual_dir = os.path.join(config["raw_dir"], config["manual_dir"])
 # and its neighbours in the temporal mean, for sub-103 / sub-106 motor 1mm+sms2: raw +0.002 / +0.019 mm,
 # previous model -0.694 / -0.198 mm, new model (code/moco_dl_v2.py) +0.009 / +0.009 mm. With the new
 # model, destriping would only add a resampling, so it is disabled. Set to True if going back to
-# `sct_fmri_moco -dl`.
+# `sct_fmri_moco -dl` with SCT < 7.4.
 DESTRIPE_SMS = False
 
 
@@ -147,7 +150,7 @@ def epi_full_processing(ID, func_file, tag, warpT2w_PAM50_files, params_moco, o_
     # ------------------------------------------------------------------
     # ------ Run moco
     # ------------------------------------------------------------------
-    # The moco-dl model locates the cord itself (sc_crop); its box around the cord crops the QC reports.
+    # The moco-dl model locates the cord itself (sc_crop);
     moco_f, moco_mean_f, qc_dir = preprocess_Sc.moco(ID=ID,
                                                      i_img=func_file,
                                                      task_name=tag,
@@ -171,7 +174,6 @@ def epi_full_processing(ID, func_file, tag, warpT2w_PAM50_files, params_moco, o_
                                                   i_img=moco_mean_f,
                                                   task_name=tag,
                                                   img_type="func",
-                                                  mask_qc=preprocess_Sc.cropbox_file(moco_f),
                                                   redo=redo,
                                                   redo_qc=redo,  # should be true if you have done manual correction
                                                   verbose=verbose)
