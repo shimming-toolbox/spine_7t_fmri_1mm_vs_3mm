@@ -12,6 +12,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from scipy import stats
+from scipy import ndimage
 
 path_code = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -455,8 +456,18 @@ def _noise_region_shape(acq_name):
     return (10, 10, 12) if "1mm" in acq_name and "avg3mm" not in acq_name else (10, 10, 4)
 
 
-def _find_noise_region(data, region_shape):
-    """Find the lowest-intensity fully sampled block in a 3D mean image."""
+def _find_noise_region(data, region_shape, edge_margin=3):
+    """Find the lowest-intensity fully sampled block in a 3D mean image.
+
+    Voxels within ``edge_margin`` voxels of the FOV boundary, or of any
+    zero/non-finite voxel, are excluded. Motion correction shifts the volume
+    and drags in zeros from outside the FOV, so voxels near those borders are
+    averaged with zeros. That makes them look artificially dark, and they
+    would otherwise be picked as "noise".
+
+    ``edge_margin`` can be an int (same margin on every axis) or an
+    (mx, my, mz) tuple, e.g. (2, 2, 1) for thin slabs.
+    """
     if data.ndim != 3:
         raise ValueError(f"Expected a 3D moco_mean image, got shape {data.shape}")
 
@@ -465,48 +476,72 @@ def _find_noise_region(data, region_shape):
         raise ValueError("moco_mean contains no finite positive voxels for noise-region selection")
 
     sx, sy, sz = region_shape
-    if any(size > dimension for size, dimension in zip(region_shape, data.shape)):
+    if np.isscalar(edge_margin):
+        margins = (int(edge_margin),) * 3
+    else:
+        margins = tuple(int(m) for m in edge_margin)
+    if len(margins) != 3 or any(m < 0 for m in margins):
+        raise ValueError(f"edge_margin must be a non-negative int or 3-tuple, got {edge_margin}")
+    mx, my, mz = margins
+
+    if any(size + 2 * m > dim for size, m, dim in zip(region_shape, margins, data.shape)):
         raise ValueError(
-            f"Noise region {region_shape} does not fit moco_mean shape {data.shape}"
+            f"Noise region {region_shape} with edge margin {margins} does not fit "
+            f"moco_mean shape {data.shape}"
+        )
+
+    # Erode the valid mask so voxels near the FOV boundary (border_value=0) or
+    # near zero voxels introduced by motion correction are treated as invalid.
+    if any(margins):
+        structure = np.ones(tuple(2 * m + 1 for m in margins), dtype=bool)
+        safe = ndimage.binary_erosion(finite_positive, structure=structure, border_value=0)
+    else:
+        safe = finite_positive
+    if not safe.any():
+        raise ValueError(
+            f"No voxels remain after excluding an edge margin of {margins}; "
+            "try a smaller edge_margin"
         )
 
     # Integral images make the exhaustive block search inexpensive while ensuring
-    # that zero-valued background voxels are never selected as noise.
-    values = np.where(finite_positive, data, 0.0)
-    valid = finite_positive.astype(np.int32)
-    values_integral = np.pad(values, 1).cumsum(0).cumsum(1).cumsum(2)
-    valid_integral = np.pad(valid, 1).cumsum(0).cumsum(1).cumsum(2)
+    # that zero-valued / edge-contaminated voxels are never selected as noise.
+    # With leading zero padding, I[k] == sum(data[:k]) along each axis.
+    values = np.where(safe, data, 0.0)
+    valid = safe.astype(np.int64)
+    pad = ((1, 0),) * 3
+    values_integral = np.pad(values, pad).cumsum(0).cumsum(1).cumsum(2)
+    valid_integral = np.pad(valid, pad).cumsum(0).cumsum(1).cumsum(2)
     required = int(np.ceil(0.95 * sx * sy * sz))
-    z_starts = np.arange(data.shape[2] - sz + 1)
+
+    # Only search starts that keep the whole block at least `margin` voxels
+    # from the FOV edge (the erosion already enforces this; this skips
+    # positions that could never qualify).
+    z_starts = np.arange(mz, data.shape[2] - sz - mz + 1)
+    z_ends = z_starts + sz
+
+    def _box(integral, x0, x1, y0, y1):
+        return (
+            integral[x1, y1, z_ends]
+            - integral[x0, y1, z_ends]
+            - integral[x1, y0, z_ends]
+            - integral[x1, y1, z_starts]
+            + integral[x0, y0, z_ends]
+            + integral[x0, y1, z_starts]
+            + integral[x1, y0, z_starts]
+            - integral[x0, y0, z_starts]
+        )
 
     best_mean = np.inf
     best_start = None
-    for x in range(1, data.shape[0] - sx + 1):
+    for x in range(mx, data.shape[0] - sx - mx + 1):
         x0, x1 = x, x + sx
-        for y in range(1, data.shape[1] - sy + 1):
+        for y in range(my, data.shape[1] - sy - my + 1):
             y0, y1 = y, y + sy
-            block_sum = (
-                values_integral[x1, y1, z_starts + sz]
-                - values_integral[x0, y1, z_starts + sz]
-                - values_integral[x1, y0, z_starts + sz]
-                - values_integral[x1, y1, z_starts]
-                + values_integral[x0, y0, z_starts + sz]
-                + values_integral[x0, y1, z_starts]
-                + values_integral[x1, y0, z_starts]
-                - values_integral[x0, y0, z_starts]
-            )
-            block_valid = (
-                valid_integral[x1, y1, z_starts + sz]
-                - valid_integral[x0, y1, z_starts + sz]
-                - valid_integral[x1, y0, z_starts + sz]
-                - valid_integral[x1, y1, z_starts]
-                + valid_integral[x0, y0, z_starts + sz]
-                + valid_integral[x0, y1, z_starts]
-                + valid_integral[x1, y0, z_starts]
-                - valid_integral[x0, y0, z_starts]
-            )
+            block_sum = _box(values_integral, x0, x1, y0, y1)
+            block_valid = _box(valid_integral, x0, x1, y0, y1)
             means = np.divide(
-                block_sum, block_valid, out=np.full_like(block_sum, np.inf, dtype=float),
+                block_sum, block_valid,
+                out=np.full(block_sum.shape, np.inf, dtype=float),
                 where=block_valid >= required,
             )
             z_index = int(np.argmin(means))
