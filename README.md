@@ -148,22 +148,22 @@ $SCT_DIR/python/envs/venv_sct/bin/python3 -m pytest tests/ -v
 
 ## Analysis Pipeline ⚙️
 
-The pipeline consists of four sequential steps run via a single shell script:
+The pipeline consists of five sequential steps run via a single shell script:
 
 ```mermaid
 flowchart LR
-    A["<b>1. Preprocessing</b><br/><code>--preprocess</code>"] --> B["<b>2. First-level</b><br/><code>--firstlevel</code>"] --> C["<b>3. Second-level</b><br/><code>--secondlevel</code>"] --> D["<b>4. Figures</b><br/><code>--figures</code>"]
+    A["<b>1. Preprocessing</b><br/><code>--preprocess</code>"] --> B["<b>2. Denoising</b><br/><code>--denoising</code>"] --> C["<b>3. First-level</b><br/><code>--firstlevel</code>"] --> D["<b>4. Second-level</b><br/><code>--secondlevel</code>"] --> E["<b>5. Figures</b><br/><code>--figures</code>"]
 ```
 
 ### Run the full pipeline
 
 ```bash
-bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --preprocess --firstlevel --secondlevel --figures
+bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --preprocess --denoising --firstlevel --secondlevel --figures
 ```
 
 To process a subset of subjects, add `--ids` (valid IDs are those listed in `config/participants.tsv`; sub-099 is excluded from the analysis — see [#95](https://github.com/shimming-toolbox/spine_7t_fmri_1mm_vs_3mm/issues/95) — and passing it will error out):
 ```bash
-bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --ids 100 101 102 --preprocess --firstlevel --secondlevel --figures
+bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --ids 100 101 102 --preprocess --denoising --firstlevel --secondlevel --figures
 ```
 
 Use `--redo` to force rerunning all steps even if outputs already exist. By default, existing outputs are reused.
@@ -230,7 +230,7 @@ The 1mm data is z-smoothed with a Gaussian kernel to match the 3mm point spread 
 </details>
 
 ```bash
-bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --tasks motor --preprocess
+bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --preprocess
 ```
 
 <details>
@@ -305,13 +305,12 @@ Runs `denoising_workflow.py`. For each subject, motor task and shimSlice acquisi
 1. Calculate the noise regressors (motion parameters, outliers, CompCor) from the motion-corrected functional data
 2. Combine all regressors into a single design matrix 
 3. Apply the design matrix to the motion-corrected functional data and apply filtering to produce denoised data
-4. Apply smoothing to the denoised data to produce smoothed denoised data 2x the slice thickness (2mm for 1mm data, 6mm for 3mm data)
+4. Apply smoothing to the denoised data to produce smoothed denoised data.
 
 ```bash
-bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --tasks motor --denoising
+bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --denoising
 ```
 
----
 ---
 
 ### Step 3 — First-level analysis (`--firstlevel`)
@@ -322,7 +321,7 @@ Runs `firstlevel_workflow.py`. For each subject and acquisition:
 2. Threshold and normalize stat maps to PAM50 template space
 
 ```bash
-bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --tasks motor --firstlevel
+bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --firstlevel
 ```
 
 ---
@@ -333,12 +332,12 @@ Runs `secondlevel_workflow.py`. Across subjects:
 
 1. Average tSNR maps in PAM50 space per acquisition condition
 2. Compute average framewise displacement (FD) across conditions
-3. Non-parametric permutation test on first-level z-maps to produce group activation maps in PAM50 space; cluster-level correction at p < 0.01 and p < 0.001
+3. Non-parametric permutation test on first-level z-maps to produce group activation maps in PAM50 space
 4. Extract metrics (number of activated voxels, distribution) per condition
 5. Intraclass correlation coefficient (ICC) for test-retest reproducibility
 
 ```bash
-bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --tasks motor --secondlevel
+bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --secondlevel
 ```
 
 Two optional flags control the permutation test speed vs. precision trade-off:
@@ -350,7 +349,7 @@ Two optional flags control the permutation test speed vs. precision trade-off:
 
 Example for a high-precision run:
 ```bash
-bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --tasks motor --secondlevel --n-perm 10000 --n-jobs 10
+bash "${PATH_CODE}/code/run_all_processing.sh" --path-data "${PATH_DATA}" --path-code "${PATH_CODE}" --secondlevel --n-perm 1000 --n-jobs 10
 ```
 
 ---
