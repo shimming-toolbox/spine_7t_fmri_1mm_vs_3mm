@@ -28,13 +28,7 @@ git clone https://github.com/shimming-toolbox/spine_7t_fmri_1mm_vs_3mm.git "${PA
 
 #### External dependencies
 
-- **Spinal Cord Toolbox** — this pipeline relies on the `-qc-contrast` option added by [spinalcordtoolbox/spinalcordtoolbox#5244](https://github.com/spinalcordtoolbox/spinalcordtoolbox/pull/5244). That PR merged into `master` on 2026-09-29, but hasn't shipped in a release yet — the latest is [v7.3](https://github.com/spinalcordtoolbox/spinalcordtoolbox/releases/tag/7.3) (published 2026-05-09, before the merge). Until the next release, install SCT from source on `master` instead of following the standard [installation guide](https://spinalcordtoolbox.com/en/latest/user_section/installation.html):
-  ```bash
-  git clone https://github.com/spinalcordtoolbox/spinalcordtoolbox.git
-  cd spinalcordtoolbox
-  ./install_sct
-  ```
-  (tracked in [#104](https://github.com/shimming-toolbox/spine_7t_fmri_1mm_vs_3mm/issues/104) — once a release includes this fix, this note goes away and a released SCT version is enough)
+- [Spinal Cord Toolbox v7.4](https://spinalcordtoolbox.com/stable/user_section/installation.html) 
 - [FSL](https://fsl.fmrib.ox.ac.uk/fsl/fslwiki/FslInstallation)
 - [Conda](https://docs.conda.io/projects/conda/en/latest/user-guide/install/index.html)
 
@@ -80,13 +74,11 @@ export MOCO_DL_DIR="$(pwd)"
 export MOCO_DL_PYTHON="$(pwd)/.venv/bin/python"
 ```
 
-Once the model is integrated into SCT, this goes away and moco runs through `sct_fmri_moco` again.
-
 `datalad` (installed above via conda-forge, which also pulls in the `git-annex` binary it needs) is used below to fetch the dataset from OpenNeuro.
 
 ### Download data 📀
 
-With the conda environment above active:
+With the conda environment above active (spine_7T_env_py10):
 ```bash
 datalad clone https://github.com/OpenNeuroDatasets/ds007932.git "${PATH_DATA}"
 cd "${PATH_DATA}" && datalad get . && cd -
